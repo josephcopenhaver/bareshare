@@ -7,13 +7,13 @@
 [![Go Report Card](https://goreportcard.com/badge/github.com/josephcopenhaver/bareshare)](https://goreportcard.com/report/github.com/josephcopenhaver/bareshare)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-Secure peer-to-peer file transfer over QUIC with mutual TLS 1.3 and ECDSA P-384 identity verification. No servers, no accounts, no plaintext.
+Secure peer-to-peer file transfer over QUIC with mutual TLS 1.3, post-quantum key exchange (ML-KEM-1024) and post-quantum identity verification (ML-DSA-87). No servers, no accounts, no plaintext.
 
 ## How it works
 
-Both peers identify themselves with an ECDSA P-384 key pair. Before connecting, each side obtains the other's public key fingerprint (SHA-256 of the SPKI-encoded public key) out of band — over Signal, a phone call, in person, etc. The connection is refused if either fingerprint doesn't match.
+Both peers identify themselves with an ML-DSA-87 key pair. Before connecting, each side obtains the other's public key fingerprint (SHA-384 of the SPKI-encoded public key, 64 characters) out of band — over Signal, a phone call, in person, etc. The connection is refused if either fingerprint doesn't match.
 
-All traffic travels over QUIC (UDP), which requires TLS 1.3. Session keys are negotiated ephemerally, so recorded traffic cannot be decrypted even if a long-term key is later compromised.
+All traffic travels over QUIC (UDP), which requires TLS 1.3. Session keys are negotiated ephemerally with ML-KEM-1024, so recorded traffic cannot be decrypted even if a long-term key is later compromised, and it is protected against an attacker who records it now to decrypt with a future quantum computer.
 
 ## Installation
 
@@ -21,7 +21,11 @@ All traffic travels over QUIC (UDP), which requires TLS 1.3. Session keys are ne
 go install github.com/josephcopenhaver/bareshare@latest
 ```
 
-Requires Go 1.27+. Linux, macOS, and Windows are supported.
+Requires Go 1.27.4 or later. Linux, macOS, and Windows are supported.
+
+<!-- TRANSITION(v0.2) begin -->
+Versions before v0.3.0 cannot connect to v0.3.0 or later. See [Upgrading from v0.2](#upgrading-from-v02).
+<!-- TRANSITION(v0.2) end -->
 
 ## Quick start
 
@@ -188,12 +192,30 @@ argument can never smuggle text into the eval.
 
 ## Security model
 
-- **Identity:** ECDSA P-384 key pair. Fingerprint is SHA-256 of the SPKI-encoded public key, base64url-encoded.
+- **Identity:** ML-DSA-87 key pair (NIST FIPS 204). Fingerprint is SHA-384 of the SPKI-encoded public key, base64url-encoded without padding (64 characters).
 - **Authentication:** Mutual TLS certificate pinning. Both sides verify each other's fingerprint before any data flows. A mismatch aborts the connection.
-- **Encryption:** TLS 1.3 over QUIC (enforced minimum version). Session keys are ephemeral — forward secrecy is guaranteed.
+- **Key exchange:** ML-KEM-1024 (NIST FIPS 203), and nothing else. Session keys are ephemeral — forward secrecy is guaranteed.
+- **Encryption:** TLS 1.3 over QUIC, pinned to AES-256-GCM with SHA-384. Session resumption is off: every transfer does a full handshake.
+- **Enforcement:** Both sides check the negotiated TLS version, key exchange, and cipher suite during the handshake and abort on anything else. Each transfer prints the negotiated parameters.
 - **Trust anchor:** Fingerprints must be exchanged out of band. There is no CA, no TOFU, and no way to connect without knowing the peer's fingerprint in advance.
 
 The security of a transfer is only as strong as the channel used to exchange fingerprints. Use a channel you trust.
+
+These choices follow the CNSA 2.0 algorithm table in NSA advisory PP-26-4956 (December 2026). BareShare is not a certified product. The audit, the decisions, and the known gaps are in [docs/pqc](docs/pqc/audit.md).
+
+Go has no supported setting for TLS 1.3 cipher suites, so the AES-256-GCM pin reaches into `crypto/tls` internals (see `tls13pin.go`). If a future Go release breaks the pin, the enforcement check makes transfers fail instead of falling back to a weaker cipher.
+
+<!-- TRANSITION(v0.2) begin -->
+## Upgrading from v0.2
+
+v0.3.0 replaced every algorithm, so it does not interoperate with earlier versions.
+
+- **Both peers must upgrade.** An old and a new version fail the handshake.
+- **Every fingerprint changes.** Fingerprints are now 64 characters instead of 43. Exchange them again; a 43-character `--peer-key` is rejected before connecting.
+- **Persistent keys must be replaced.** If `~/.bareshare/key.pem` holds a key from v0.2, BareShare stops and asks you to run `bareshare rotate-key`. It prints the old fingerprint for reference and the new one to share. It never replaces a key on its own.
+- **Custom key files must be replaced.** A file passed with `--key-file <path>` must now hold an ML-DSA-87 key in PKCS #8 PEM form, such as a copy of a `key.pem` created by this version.
+- **Release digests are SHA-512.** Published archives carry `.sha512` files instead of `.sha256`. Check one with `sha512sum -c <file>.sha512` or `shasum -a 512 -c <file>.sha512`.
+<!-- TRANSITION(v0.2) end -->
 
 ## Windows notes
 
