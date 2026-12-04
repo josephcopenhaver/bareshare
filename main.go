@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	"crypto/ecdsa"
+	"crypto/mldsa"
 	"errors"
 	"flag"
 	"fmt"
@@ -32,7 +32,7 @@ Usage:
   %[3]s completion <bash|zsh>
 
 Modes:
-  show-key     Display your public key fingerprint (SHA-256 of SPKI)
+  show-key     Display your public key fingerprint (SHA-384 of SPKI)
   rotate-key   Generate a new key pair, replacing the existing one
   send         Send a file to a verified peer over QUIC
   receive      Listen for an incoming file from a verified peer
@@ -45,9 +45,10 @@ Shell completion:
   . <(%[3]s completion zsh)         # in ~/.zshrc, after compinit
 
 Security:
-  - ECDSA P-384 (NIST FIPS 186-5) key pair for identity, stored in ~/.%[3]s/
+  - ML-DSA-87 (NIST FIPS 204) key pair for identity, stored in ~/.%[3]s/
   - Mutual TLS 1.3 over QUIC (UDP) with peer fingerprint verification
-  - Key agreement pinned to X25519MLKEM768
+  - Key agreement pinned to ML-KEM-1024 (NIST FIPS 203)
+  - Encryption pinned to AES-256-GCM with SHA-384
   - NAT traversal with bilateral UDP hole punching
 
 `, toolName, version, cmdName)
@@ -147,7 +148,7 @@ func cmdShowKey() {
 	if err != nil {
 		panic(fmt.Errorf("load key: %w", err))
 	}
-	fmt.Printf("Your public key fingerprint:\n%s\n", fingerprint(&key.PublicKey))
+	fmt.Printf("Your public key fingerprint:\n%s\n", fingerprint(key.PublicKey()))
 }
 
 func cmdRotateKey() {
@@ -158,7 +159,7 @@ func cmdRotateKey() {
 	if oldFP != "" {
 		fmt.Printf("Old fingerprint: %s\n", oldFP)
 	}
-	fmt.Printf("New fingerprint: %s\nKey pair rotated. Share the new fingerprint with your peers.\n", fingerprint(&newKey.PublicKey))
+	fmt.Printf("New fingerprint: %s\nKey pair rotated. Share the new fingerprint with your peers.\n", fingerprint(newKey.PublicKey()))
 }
 
 // sendOpts are the parsed flags of the send mode.
@@ -227,6 +228,9 @@ func cmdSend(ctx context.Context) {
 	if o.filePath == "" || o.to == "" || o.peerKey == "" {
 		panic("required: --file, --to, --peer-key")
 	}
+	if err := checkPeerKeyFlag(o.peerKey); err != nil {
+		panic(err)
+	}
 	if err := validNetwork(o.network); err != nil {
 		panic(err)
 	}
@@ -236,7 +240,7 @@ func cmdSend(ctx context.Context) {
 		panic(fmt.Errorf("load key: %w", err))
 	}
 
-	fmt.Fprintf(os.Stderr, "Your fingerprint: %s\n", fingerprint(&key.PublicKey))
+	fmt.Fprintf(os.Stderr, "Your fingerprint: %s\n", fingerprint(key.PublicKey()))
 	fmt.Fprintf(os.Stderr, "Connecting to %s...\n", o.to)
 
 	if err := sendFile(ctx, key, o.filePath, o.to, o.peerKey, o.port, o.network); err != nil {
@@ -252,6 +256,9 @@ func cmdReceive(ctx context.Context) {
 
 	if o.peerKey == "" {
 		panic("required: --peer-key")
+	}
+	if err := checkPeerKeyFlag(o.peerKey); err != nil {
+		panic(err)
 	}
 	if err := validNetwork(o.network); err != nil {
 		panic(err)
@@ -279,7 +286,7 @@ func cmdReceive(ctx context.Context) {
 		})
 	}
 
-	var key *ecdsa.PrivateKey
+	var key *mldsa.PrivateKey
 	switch o.keyFile {
 	case "":
 		k, err := generateEphemeralKey()
@@ -302,7 +309,7 @@ func cmdReceive(ctx context.Context) {
 		key = k
 	}
 
-	fmt.Fprintf(os.Stderr, "Your fingerprint: %s\n", fingerprint(&key.PublicKey))
+	fmt.Fprintf(os.Stderr, "Your fingerprint: %s\n", fingerprint(key.PublicKey()))
 
 	if err := receiveFile(ctx, key, o.port, o.peerKey, o.outDir, mode, o.senderAddr, o.resume, o.network); err != nil {
 		panic(fmt.Errorf("receive file: %w", err))

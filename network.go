@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	"crypto/ecdsa"
+	"crypto/mldsa"
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
@@ -147,44 +147,54 @@ func startPunch(ctx context.Context, tr *quic.Transport, network, remoteAddr str
 }
 
 // serverTLSConfig creates a TLS 1.3 config for the QUIC listener (receiver).
-// It requires a client certificate and verifies the peer's fingerprint.
-func serverTLSConfig(key *ecdsa.PrivateKey, expectedPeerFP string) (*tls.Config, error) {
+// It requires a client certificate, verifies the peer's fingerprint, and
+// accepts only the cryptographic profile in profile.go.
+func serverTLSConfig(key *mldsa.PrivateKey, expectedPeerFP string) (*tls.Config, error) {
+	if errCipherPin != nil {
+		return nil, errCipherPin
+	}
 	cert, err := makeTLSCert(key)
 	if err != nil {
 		return nil, err
 	}
 	return &tls.Config{
-		Certificates: []tls.Certificate{cert},
-		ClientAuth:   tls.RequireAnyClientCert,
-		CurvePreferences: []tls.CurveID{
-			tls.X25519MLKEM768, // the only PQ-hybrid Go ships today
-		},
+		Certificates:     []tls.Certificate{cert},
+		ClientAuth:       tls.RequireAnyClientCert,
+		CurvePreferences: []tls.CurveID{profileKeyExchange},
 		VerifyPeerCertificate: func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
 			return verifyPeerFingerprint(rawCerts, expectedPeerFP)
 		},
-		NextProtos: []string{cmdName},
-		MinVersion: tls.VersionTLS13,
+		VerifyConnection:       checkProfile,
+		NextProtos:             []string{cmdName},
+		MinVersion:             profileTLSVersion,
+		MaxVersion:             profileTLSVersion,
+		SessionTicketsDisabled: true, // no resumption: every session does a full handshake
 	}, nil
 }
 
 // clientTLSConfig creates a TLS 1.3 config for the QUIC dialer (sender).
-// It presents a client certificate and verifies the server's fingerprint.
-func clientTLSConfig(key *ecdsa.PrivateKey, expectedPeerFP string) (*tls.Config, error) {
+// It presents a client certificate, verifies the server's fingerprint, and
+// accepts only the cryptographic profile in profile.go.
+func clientTLSConfig(key *mldsa.PrivateKey, expectedPeerFP string) (*tls.Config, error) {
+	if errCipherPin != nil {
+		return nil, errCipherPin
+	}
 	cert, err := makeTLSCert(key)
 	if err != nil {
 		return nil, err
 	}
 	return &tls.Config{
-		Certificates: []tls.Certificate{cert},
-		CurvePreferences: []tls.CurveID{
-			tls.X25519MLKEM768, // the only PQ-hybrid Go ships today
-		},
+		Certificates:     []tls.Certificate{cert},
+		CurvePreferences: []tls.CurveID{profileKeyExchange},
 		VerifyPeerCertificate: func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
 			return verifyPeerFingerprint(rawCerts, expectedPeerFP)
 		},
-		NextProtos:         []string{cmdName},
-		InsecureSkipVerify: true, // self-signed; we verify via fingerprint above
-		MinVersion:         tls.VersionTLS13,
+		VerifyConnection:       checkProfile,
+		NextProtos:             []string{cmdName},
+		InsecureSkipVerify:     true, // self-signed; we verify via fingerprint above
+		MinVersion:             profileTLSVersion,
+		MaxVersion:             profileTLSVersion,
+		SessionTicketsDisabled: true,
 	}, nil
 }
 

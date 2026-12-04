@@ -7,7 +7,7 @@ import (
 	"archive/zip"
 	"bufio"
 	"compress/gzip"
-	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/hex"
 	"fmt"
 	"io"
@@ -53,8 +53,8 @@ func (t target) binFile() string {
 }
 
 // Dist cross-compiles the redir binary for every release target, then for each
-// produced binary writes a sha256 digest, a gzipped tarball (binary + digest),
-// and a sha256 digest of that tarball under dist/.
+// produced binary writes a sha512 digest, a gzipped tarball (binary + digest),
+// and a sha512 digest of that tarball under dist/.
 func Dist() error {
 	if err := os.RemoveAll("dist"); err != nil {
 		return err
@@ -131,12 +131,12 @@ func packageTarget(t target) error {
 	binFile := t.binFile()
 	binPath := filepath.Join(dir, binFile)
 
-	// digest of the binary, sitting next to it (e.g. build/.../redir.sha256)
-	binSum, err := sha256File(binPath)
+	// digest of the binary, sitting next to it (e.g. build/.../redir.sha512)
+	binSum, err := sha512File(binPath)
 	if err != nil {
 		return err
 	}
-	if err := writeSum(binPath+".sha256", binSum, binFile); err != nil {
+	if err := writeSum(binPath+".sha512", binSum, binFile); err != nil {
 		return err
 	}
 
@@ -148,39 +148,40 @@ func packageTarget(t target) error {
 	if t.goos == "windows" {
 		arcName = fmt.Sprintf("%s-%s.zip", binName, slug)
 		arcPath = filepath.Join("dist", arcName)
-		if err := writeZip(arcPath, dir, binFile, binFile+".sha256"); err != nil {
+		if err := writeZip(arcPath, dir, binFile, binFile+".sha512"); err != nil {
 			return err
 		}
 	} else {
 		arcName = fmt.Sprintf("%s-%s.tar.gz", binName, slug)
 		arcPath = filepath.Join("dist", arcName)
-		if err := writeTarGz(arcPath, dir, binFile, binFile+".sha256"); err != nil {
+		if err := writeTarGz(arcPath, dir, binFile, binFile+".sha512"); err != nil {
 			return err
 		}
 	}
 
 	// digest of the archive
-	arcSum, err := sha256File(arcPath)
+	arcSum, err := sha512File(arcPath)
 	if err != nil {
 		return err
 	}
-	return writeSum(arcPath+".sha256", arcSum, arcName)
+	return writeSum(arcPath+".sha512", arcSum, arcName)
 }
 
-// writeSum writes a digest file in GNU coreutils `sha256sum` format:
+// writeSum writes a digest file in GNU coreutils `sha512sum` format, so
+// `sha512sum -c` and `shasum -a 512 -c` can check it:
 // "<hex>  <name>\n".
 func writeSum(path, sum, name string) error {
 	return os.WriteFile(path, []byte(sum+"  "+name+"\n"), 0o644)
 }
 
-func sha256File(path string) (string, error) {
+func sha512File(path string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return "", err
 	}
 	defer f.Close()
 
-	h := sha256.New()
+	h := sha512.New()
 	if _, err := io.Copy(h, f); err != nil {
 		return "", err
 	}

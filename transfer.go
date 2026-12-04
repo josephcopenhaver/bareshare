@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	"crypto/ecdsa"
+	"crypto/mldsa"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -28,7 +28,7 @@ const (
 
 // sendFile orchestrates the full send flow:
 // bind UDP -> QUIC dial -> mutual TLS verify -> stream file
-func sendFile(ctx context.Context, key *ecdsa.PrivateKey, filePath, remoteAddr, peerFP string, localPort int, network string) error {
+func sendFile(ctx context.Context, key *mldsa.PrivateKey, filePath, remoteAddr, peerFP string, localPort int, network string) error {
 	f, err := os.Open(filePath)
 	if err != nil {
 		return fmt.Errorf("open file: %w", err)
@@ -68,6 +68,7 @@ func sendFile(ctx context.Context, key *ecdsa.PrivateKey, filePath, remoteAddr, 
 	}()
 
 	fmt.Fprintln(os.Stderr, "Peer identity verified! Sending file...")
+	fmt.Fprintf(os.Stderr, "Session: %s\n", describeSession(qconn.ConnectionState().TLS))
 
 	stream, err := qconn.OpenStreamSync(ctx)
 	if err != nil {
@@ -135,7 +136,7 @@ func sendFile(ctx context.Context, key *ecdsa.PrivateKey, filePath, remoteAddr, 
 // bind UDP -> QUIC listen -> mutual TLS verify -> receive stream -> save file
 //
 // Invariant: The caller guarantees that the resume flag is only set if the outPath is a file and not stdout.
-func receiveFile(ctx context.Context, key *ecdsa.PrivateKey, port int, peerFP, outPath string, mode os.FileMode, senderAddr string, resume bool, network string) error {
+func receiveFile(ctx context.Context, key *mldsa.PrivateKey, port int, peerFP, outPath string, mode os.FileMode, senderAddr string, resume bool, network string) error {
 	fileSize, err := receiveFileOverNet(ctx, key, port, peerFP, outPath, mode, senderAddr, resume, network)
 	if err != nil {
 		return err
@@ -148,7 +149,7 @@ func receiveFile(ctx context.Context, key *ecdsa.PrivateKey, port int, peerFP, o
 	return finalizeDownload(outPath, fileSize)
 }
 
-func receiveFileOverNet(ctx context.Context, key *ecdsa.PrivateKey, port int, peerFP, outPath string, mode os.FileMode, senderAddr string, resume bool, network string) (int64, error) {
+func receiveFileOverNet(ctx context.Context, key *mldsa.PrivateKey, port int, peerFP, outPath string, mode os.FileMode, senderAddr string, resume bool, network string) (int64, error) {
 	var result, expectedSize, offset int64
 
 	// Pre-flight: validate destination before starting any network I/O.
@@ -260,6 +261,7 @@ func receiveFileOverNet(ctx context.Context, key *ecdsa.PrivateKey, port int, pe
 	}
 
 	fmt.Fprintln(os.Stderr, "Peer identity verified! Receiving file...")
+	fmt.Fprintf(os.Stderr, "Session: %s\n", describeSession(qconn.ConnectionState().TLS))
 
 	qErrCode := qErrCodeUnknownErr
 	defer func() {
